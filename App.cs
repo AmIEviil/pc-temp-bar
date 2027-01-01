@@ -16,7 +16,9 @@ static class App
     static System.Windows.Application _app = null!;
     static FloatWindow? _float;
     static StripWindow? _strip;
+    static SettingsWindow? _settings;
     static Snapshot? _last;
+    static NotifyIcon? _icon;
 
     [STAThread]
     static int Main(string[] args)
@@ -27,12 +29,20 @@ static class App
         if (!Environment.IsPrivilegedProcess && !args.Contains("--no-admin") && Elevate()) return 0;
 
         Mutex mutex;
-        try { mutex = new Mutex(true, "PCTempBar", out var first); if (!first) return 0; }
+        try
+        {
+            mutex = new Mutex(true, "PCTempBar", out var first);
+            if (!first && !mutex.WaitOne(5000)) return 0; // espera por si la otra se está reiniciando como administrador
+        }
+        catch (AbandonedMutexException e) { mutex = e.Mutex ?? new Mutex(); } // la otra ya cerró: ahora es nuestro
         catch (UnauthorizedAccessException) { return 0; } // ya corre como administrador
         using var _ = mutex;
 
         _app = new() { ShutdownMode = System.Windows.ShutdownMode.OnExplicitShutdown };
         using var icon = new NotifyIcon { Icon = MakeIcon(), Text = "PC Temp Bar", ContextMenuStrip = Menu, Visible = true };
+        _icon = icon;
+        icon.BalloonTipClicked += (_, _) => OpenSettings(SettingsWindow.UpdatesPage);
+        Updates.Changed += OnUpdates;
         Menu.Opening += (_, e) => { BuildMenu(); e.Cancel = false; };
         SystemEvents.DisplaySettingsChanged += (_, _) => _app.Dispatcher.BeginInvoke(() => _float?.Place());
 
@@ -41,6 +51,14 @@ static class App
         var follow = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(250) };
         follow.Tick += (_, _) => FollowStrip();
         follow.Start();
+        // Poco después de partir, para no competir con el inicio de Windows, y luego una vez al día.
+        var updates = new DispatcherTimer { Interval = TimeSpan.FromMinutes(1) };
+        updates.Tick += async (_, _) =>
+        {
+            updates.Interval = TimeSpan.FromDays(1);
+            if (Cfg.AutoCheck) await Updates.Check();
+        };
+        updates.Start();
         _app.Run();
 
         Stop.Cancel();
@@ -85,12 +103,12 @@ static class App
         {
             var isNew = _float == null;
             _float ??= new FloatWindow(Cfg);
-            _float.Apply();
-            _float.Render(_last, Cfg, Cfg.Vertical, dark: true);
+            _float.Render(_last);
             if (isNew) { _float.Show(); _float.Place(); } // antes de Show, WPF pisa la posición
         }
         else { _float?.Close(); _float = null; }
-        _strip?.Render(_last, Cfg, vertical: false, TaskbarDark());
+        _strip?.Render(_last, Cfg, TaskbarDark());
+        _settings?.Render(_last);
     }
 
     static void FollowStrip()
@@ -102,12 +120,12 @@ static class App
         if (_strip == null)
         {
             _strip = new StripWindow(bar);
-            _strip.Render(_last, Cfg, vertical: false, TaskbarDark());
+            _strip.Render(_last, Cfg, TaskbarDark());
         }
         _strip.Follow();
     }
 
-    static bool TaskbarDark() =>
+    public static bool TaskbarDark() =>
         Registry.GetValue(@"HKEY_CURRENT_USER\Software\Microsoft\Windows\CurrentVersion\Themes\Personalize", "SystemUsesLightTheme", 0) is not 1;
 
     public static void ShowMenu()
@@ -119,33 +137,64 @@ static class App
     static void BuildMenu()
     {
         Menu.Items.Clear();
-        ToolStripMenuItem Item(string text, bool on, Action act) =>
-            new(text, null, (_, _) => { act(); Cfg.Save(); Refresh(); _float?.Place(); }) { Checked = on };
+        ToolStripMenuItem Item(string text, bool on, Action<Look> change) =>
+            new(text, null, (_, _) => { var l = Cfg.Copy(); change(l); Apply(l); }) { Checked = on };
 
-        Menu.Items.Add(Item("Widget flotante", Cfg.Float, () => Cfg.Float = !Cfg.Float));
-        Menu.Items.Add(Item("Mostrar en la barra de tareas", Cfg.Strip, () => Cfg.Strip = !Cfg.Strip));
+        if (Updates.Available is { } update)
+            Menu.Items.Add($"Actualizar a la versión {update.Version}…", null, (_, _) => OpenSettings(SettingsWindow.UpdatesPage));
+        Menu.Items.Add("Configuración…", null, (_, _) => OpenSettings());
+        var profiles = new ToolStripMenuItem("Perfiles");
+        foreach (var p in Cfg.Profiles.Prepend(new(Settings.DefaultName, new())))
+            profiles.DropDownItems.Add(Item(p.Name.Replace("&", "&&"), p.Look.Same(Cfg), l => l.Set(p.Look)));
+        Menu.Items.Add(profiles);
         Menu.Items.Add(new ToolStripSeparator());
-        Menu.Items.Add(Item("Vertical", Cfg.Vertical, () => Cfg.Vertical = true));
-        Menu.Items.Add(Item("Horizontal", !Cfg.Vertical, () => Cfg.Vertical = false));
-        Menu.Items.Add(Item("Siempre encima", Cfg.Topmost, () => Cfg.Topmost = !Cfg.Topmost));
-        var size = new ToolStripMenuItem("Tamaño");
-        foreach (var (name, v) in new[] { ("Chico", 0.85), ("Normal", 1.0), ("Grande", 1.35), ("Muy grande", 1.8) })
-            size.DropDownItems.Add(Item(name, Cfg.Scale == v, () => Cfg.Scale = v));
-        Menu.Items.Add(size);
-        var show = new ToolStripMenuItem("Datos visibles");
-        foreach (var (id, name) in Metrics.All)
-            show.DropDownItems.Add(Item(name, Cfg.Show.Contains(id), () => Cfg.Show = Toggle(Cfg.Show, id)));
-        Menu.Items.Add(show);
+        Menu.Items.Add(Item("Widget flotante", Cfg.Float, l => l.Float = !l.Float));
+        Menu.Items.Add(Item("Mostrar en la barra de tareas", Cfg.Strip, l => l.Strip = !l.Strip));
+        Menu.Items.Add(new ToolStripMenuItem("Bloquear posición del widget", null, (_, _) => SetLocked(!Cfg.Locked)) { Checked = Cfg.Locked });
         Menu.Items.Add(new ToolStripSeparator());
         Menu.Items.Add("Salir", null, (_, _) => _app.Shutdown());
     }
 
-    /// Mantiene el orden fijo y siempre deja al menos un dato.
-    static List<string> Toggle(List<string> show, string id)
+    public static void Apply(Look look)
     {
-        var next = Metrics.All.Select(m => m.Id).Where(m => show.Contains(m) != (m == id)).ToList();
-        return next.Count > 0 ? next : show;
+        Cfg.Set(look);
+        Cfg.Save();
+        Refresh();
+        _float?.Place();
+        _settings?.Reload();
     }
+
+    static void SetLocked(bool on)
+    {
+        Cfg.Locked = on;
+        Cfg.Save();
+        _settings?.ShowPage();
+    }
+
+    static void OnUpdates()
+    {
+        _settings?.UpdatesChanged();
+        if (Updates.Busy || Updates.Available is not { } r || Cfg.NotifiedVersion == r.Version.ToString()) return;
+        Cfg.NotifiedVersion = r.Version.ToString(); // un solo aviso por versión
+        Cfg.Save();
+        if (_settings == null) _icon?.ShowBalloonTip(10000, "PC Temp Bar", $"Hay una versión nueva: {r.Version}. Haz clic para verla.", ToolTipIcon.Info);
+    }
+
+    static void OpenSettings(int? page = null)
+    {
+        if (_last == null) return; // aún no hay primera lectura
+        if (_settings == null)
+        {
+            _settings = new SettingsWindow(Cfg, _last);
+            _settings.Closed += (_, _) => _settings = null;
+            _settings.Show();
+        }
+        if (_settings.WindowState == System.Windows.WindowState.Minimized) _settings.WindowState = System.Windows.WindowState.Normal;
+        if (page is int p) _settings.GoTo(p);
+        _settings.Activate();
+    }
+
+    public static void RestartElevated() { if (Elevate()) _app.Shutdown(); }
 
     static Icon MakeIcon()
     {
@@ -184,8 +233,37 @@ static class App
             FloatWindow.Position(3000, 100, 120, 80, both, main) == (3000, 100),
             FloatWindow.Position(5050, 100, 120, 80, both, main) == (5000, 100), // no se sale del borde
             FloatWindow.Position(3000, 100, 120, 80, [main], main) == (2416, 1296), // monitor desconectado
-            Toggle(["cpu"], "cpu") is ["cpu"] && Toggle(["ram"], "cpu") is ["cpu", "ram"],
+            Metrics.Toggle(["cpu"], "cpu") is ["cpu"] && Metrics.Toggle(["ram"], "cpu") is ["cpu", "ram"],
+            // Archivo de la 1.0: conserva lo elegido y completa lo nuevo.
+            Settings.Parse("""{"Strip":false,"Scale":0.85,"Show":["ram"],"X":5}""") is { Strip: false, Scale: 0.85, Show: ["ram"], X: 5, Profiles: [], VerticalGap: (4, 2) },
+            Settings.Parse("""{"StripGap":{"Values":-5,"Items":999},"VerticalGap":null,"Profiles":[null,{"Name":"a","Look":{"Show":null}},{"Name":"b"}]}""")
+                is { StripGap: (0, Look.MaxGap), VerticalGap: (4, 2), Profiles: [{ Name: "a", Look.Show.Count: 3 }] },
+            ProfilesKeepPositionAndLimit(),
+            UpdatesNeedInstallerAndHash(),
         ];
         return Array.IndexOf(checks, false) + 1;
+    }
+
+    static bool UpdatesNeedInstallerAndHash()
+    {
+        static Release? Parse(string tag, string name, string url, string digest) => Updates.Parse(
+            $$"""{"tag_name":"{{tag}}","assets":[{"name":"otro.zip"},{"name":"{{name}}","browser_download_url":"{{url}}","digest":{{digest}}}]}""");
+        const string exe = "PCTempBar-Setup.exe", url = "https://github.com/AmIEviil/pc-temp-bar/releases/download/v9.10.0/" + exe, hash = "\"sha256:ab\"";
+        return Parse("v9.10.0", exe, url, hash) is { Sha256: "ab" } r && r.Version > new Version(9, 9, 0)
+            && Parse("9.10", exe, url, hash)?.Version == new Version(9, 10, 0)
+            && Parse("v9.10.0", exe, url, "null") == null // sin SHA-256 no se instala
+            && Parse("v9.10.0", exe, "https://example.com/" + exe, hash) == null
+            && Parse("v9.10.0", "x.exe", url, hash) == null && Parse("beta", exe, url, hash) == null;
+    }
+
+    static bool ProfilesKeepPositionAndLimit()
+    {
+        var s = new Settings { X = 7, Scale = 2, Profiles = [new("a", new()), new("b", new())] };
+        var saved = s.Copy();
+        s.Set(new Look());
+        saved.Show.Add("ssd"); // una copia no comparte datos con el original
+        return s is { X: 7, Scale: 1, Profiles.Count: 2 } && s.Same(new Look()) && !s.Same(saved) && s.Show.Count == 3
+            && s.CanAdd("c") && !s.CanAdd(" A ") && !s.CanAdd("") && !s.CanAdd(Settings.DefaultName)
+            && !new Settings { Profiles = [new("a", new()), new("b", new()), new("c", new())] }.CanAdd("d");
     }
 }

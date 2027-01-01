@@ -28,6 +28,13 @@ static class Metrics
         };
     }
 
+    /// Mantiene el orden fijo y siempre deja al menos un dato.
+    internal static List<string> Toggle(List<string> show, string id)
+    {
+        var next = All.Select(m => m.Id).Where(m => show.Contains(m) != (m == id)).ToList();
+        return next.Count > 0 ? next : show;
+    }
+
     public static string Details(Snapshot s)
     {
         var sb = new StringBuilder();

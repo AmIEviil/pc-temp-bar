@@ -16,7 +16,7 @@ HidSharp 2.6.4 - Apache-2.0
   https://software.seekye.com/hidsharp
 Mono.Posix.NETStandard 1.0.0 - MIT
   https://github.com/mono/mono
-.NET 8 y bibliotecas System.* - Copyright (c) .NET Foundation and Contributors - MIT
+.NET 10 y bibliotecas System.* - Copyright (c) .NET Foundation and Contributors - MIT
   https://github.com/dotnet
 
 La logica y los colores de la tira de la barra de tareas (Native.cs, Windows.cs) son una

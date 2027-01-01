@@ -1,8 +1,11 @@
 ﻿; Compilar: ISCC.exe instalador\PCTempBar.iss  (antes, dotnet publish; ver README)
+; La versión sale del exe: se cambia solo en PCTempBar.csproj.
+#define Version RemoveFileExt(GetVersionNumbersString("..\dist\PCTempBar.exe"))
+
 [Setup]
 AppId=PCTempBar
 AppName=PC Temp Bar
-AppVersion=1.0.0
+AppVersion={#Version}
 AppPublisher=PC Temp Bar
 ; Carpeta fija: la app corre como administrador, así que nadie sin permisos debe poder cambiar el exe.
 DefaultDirName={commonpf64}\PCTempBar
@@ -34,6 +37,9 @@ Source: "tarea.ps1"; Flags: dontcopy
 
 [Icons]
 Name: "{autoprograms}\PC Temp Bar"; Filename: "{app}\PCTempBar.exe"
+
+[UninstallDelete]
+Type: filesandordirs; Name: "{app}\actualizacion"
 
 [UninstallRun]
 Filename: "{sys}\taskkill.exe"; Parameters: "/f /im PCTempBar.exe"; Flags: runhidden; RunOnceId: "Cerrar"

@@ -1,5 +1,6 @@
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Documents;
 using System.Windows.Input;
 using System.Windows.Interop;
 using System.Windows.Media;
@@ -8,7 +9,6 @@ using WinCursor = System.Windows.Forms.Cursor;
 using Color = System.Windows.Media.Color;
 using Brush = System.Windows.Media.Brush;
 using FontFamily = System.Windows.Media.FontFamily;
-using Orientation = System.Windows.Controls.Orientation;
 
 namespace PCTempBar;
 
@@ -16,7 +16,7 @@ namespace PCTempBar;
 class PanelWindow : Window
 {
     // Las celdas se recrean cada segundo: si recibieran el mouse, reiniciarían la espera del detalle.
-    protected readonly StackPanel Cells = new() { IsHitTestVisible = false };
+    protected readonly Border Cells = new() { IsHitTestVisible = false };
     protected nint Handle;
     readonly TextBlock _details = new() { FontSize = 12 };
 
@@ -30,8 +30,6 @@ class PanelWindow : Window
         ShowInTaskbar = false;
         ShowActivated = false;
         Topmost = true;
-        FontFamily = new FontFamily("Segoe UI Variable Text, Segoe UI");
-        FontSize = 13;
         ToolTip = _details;
         ToolTipService.SetShowDuration(this, int.MaxValue);
         ToolTipService.SetInitialShowDelay(this, 300);
@@ -43,24 +41,56 @@ class PanelWindow : Window
         MouseRightButtonUp += (_, _) => App.ShowMenu();
     }
 
-    public void Render(Snapshot s, Settings cfg, bool vertical, bool dark)
+    /// WPF agranda toda ventana a los 136 píxeles mínimos de Windows, y el widget vertical mide menos.
+    protected override System.Windows.Size MeasureOverride(System.Windows.Size available)
+    {
+        var child = (UIElement)GetVisualChild(0);
+        child.Measure(available);
+        return child.DesiredSize;
+    }
+
+    protected override System.Windows.Size ArrangeOverride(System.Windows.Size size)
+    {
+        ((UIElement)GetVisualChild(0)).Arrange(new(size));
+        return size;
+    }
+
+    protected void Render(Snapshot s, UIElement cells)
     {
         _details.Text = Metrics.Details(s);
-        Cells.Orientation = vertical ? Orientation.Vertical : Orientation.Horizontal;
-        Cells.Children.Clear();
+        Cells.Child = cells;
+    }
+}
+
+/// Dibuja los datos. Lo usan el widget, la tira y la vista previa, para que siempre se vean iguales.
+static class Cells
+{
+    public static Grid Build(Snapshot s, List<string> show, bool vertical, Gap gap, bool dark)
+    {
+        var grid = new Grid { Margin = vertical ? new(0, 1, 0, 1) : new(7, 0, 7, 0) };
+        TextElement.SetFontFamily(grid, new FontFamily("Segoe UI Variable Text, Segoe UI"));
+        TextElement.SetFontSize(grid, 13);
+        for (var i = 0; i < (vertical ? 3 : 3 * show.Count); i++) grid.ColumnDefinitions.Add(new() { Width = GridLength.Auto });
+        for (var i = 0; i < (vertical ? show.Count : 1); i++) grid.RowDefinitions.Add(new() { Height = GridLength.Auto });
+
         var fg = Paint(dark ? 0xFFFFFF : 0x1A1A1A);
-        foreach (var id in cfg.Show)
+        for (var i = 0; i < show.Count; i++)
         {
-            var c = Metrics.Make(id, s);
-            var row = new StackPanel { Orientation = Orientation.Horizontal, Margin = vertical ? new(0, 1, 0, 1) : new(7, 0, 7, 0) };
-            row.Children.Add(Text(c.Label, vertical ? 40 : 0, Paint(dark ? 0xB0B0B0 : 0x5A5A5A), left: true));
-            // Anchos fijos: el widget no baila cuando cambian los dígitos.
-            if (c.HasTemp || vertical)
-                row.Children.Add(Text(!c.HasTemp ? "" : c.Temp == null ? "--" : $"{c.Temp:0}°", 36, LevelBrush(c.TempLevel, dark, fg), bold: true));
-            if (c.Value != null || vertical)
-                row.Children.Add(Text(c.Value ?? "", 42, LevelBrush(c.ValueLevel, dark, fg)));
-            Cells.Children.Add(row);
+            var c = Metrics.Make(show[i], s);
+            var between = i == 0 ? 0 : gap.Items;
+            void Put(int part, TextBlock t)
+            {
+                t.Margin = new(part > 0 ? gap.Values : vertical ? 0 : between, vertical ? between : 0, 0, 0);
+                Grid.SetColumn(t, vertical ? part : 3 * i + part);
+                Grid.SetRow(t, vertical ? i : 0);
+                grid.Children.Add(t);
+            }
+            Put(0, Text(c.Label, 0, Paint(dark ? 0xB0B0B0 : 0x5A5A5A), left: true));
+            // Anchos fijos, justos para 100° y 100%: el widget no baila cuando cambian los dígitos.
+            if (c.HasTemp) Put(1, Text(c.Temp == null ? "--" : $"{c.Temp:0}°", 28, LevelBrush(c.TempLevel, dark, fg), bold: true));
+            if (c.Value != null) Put(2, Text(c.Value, 34, LevelBrush(c.ValueLevel, dark, fg)));
         }
+        return grid;
     }
 
     static TextBlock Text(string t, double width, Brush color, bool left = false, bool bold = false) => new()
@@ -95,6 +125,9 @@ class StripWindow : PanelWindow
         Content = new Border { Background = new SolidColorBrush(Color.FromArgb(1, 0, 0, 0)), Padding = new(0, 6, 0, 6), Child = Cells };
     }
 
+    public void Render(Snapshot s, Look look, bool dark) =>
+        Render(s, PCTempBar.Cells.Build(s, look.Show, vertical: false, look.StripGap, dark));
+
     public void Follow()
     {
         if (Native.StripSpot(Bar) is not var (bar, right)) { Hide(); return; }
@@ -109,21 +142,19 @@ class StripWindow : PanelWindow
 class FloatWindow : PanelWindow
 {
     readonly Settings _cfg;
-    readonly ScaleTransform _scale = new();
     System.Drawing.Point _grab;
     Rect _start;
 
     public FloatWindow(Settings cfg)
     {
         _cfg = cfg;
-        Content = new Border
+        Content = Cells;
+        MouseLeftButtonDown += (_, _) =>
         {
-            Background = new SolidColorBrush(Color.FromArgb(0xE6, 0x1C, 0x1C, 0x1E)),
-            BorderBrush = new SolidColorBrush(Color.FromArgb(0x40, 0xFF, 0xFF, 0xFF)),
-            BorderThickness = new(1), CornerRadius = new(8), Padding = new(10, 6, 10, 6),
-            Child = Cells, LayoutTransform = _scale,
+            if (_cfg.Locked) return;
+            _grab = WinCursor.Position; _start = Native.Bounds(Handle);
+            CaptureMouse();
         };
-        MouseLeftButtonDown += (_, _) => { _grab = WinCursor.Position; _start = Native.Bounds(Handle); CaptureMouse(); };
         MouseMove += (_, _) =>
         {
             if (!IsMouseCaptured) return;
@@ -141,10 +172,19 @@ class FloatWindow : PanelWindow
         };
     }
 
-    public void Apply()
+    /// El recuadro oscuro del widget.
+    public static Border Frame(UIElement cells, double scale) => new()
+    {
+        Background = new SolidColorBrush(Color.FromArgb(0xE6, 0x1C, 0x1C, 0x1E)),
+        BorderBrush = new SolidColorBrush(Color.FromArgb(0x40, 0xFF, 0xFF, 0xFF)),
+        BorderThickness = new(1), CornerRadius = new(8), Padding = new(10, 6, 10, 6),
+        Child = cells, LayoutTransform = new ScaleTransform(scale, scale),
+    };
+
+    public void Render(Snapshot s)
     {
         Topmost = _cfg.Topmost;
-        _scale.ScaleX = _scale.ScaleY = _cfg.Scale;
+        Render(s, Frame(PCTempBar.Cells.Build(s, _cfg.Show, _cfg.Vertical, _cfg.FloatGap, dark: true), _cfg.Scale));
     }
 
     /// Vuelve a donde lo dejaste; si ese monitor no está conectado, va al principal sin olvidar el lugar.
