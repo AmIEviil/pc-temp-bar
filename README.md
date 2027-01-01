@@ -2,7 +2,8 @@
 
 Temperaturas y uso reales de CPU, gráfica y RAM, en la barra de tareas y en un widget flotante.
 
-- **Instalar o actualizar:** `PCTempBar-Setup.exe`. Trae todo lo necesario (.NET y el driver PawnIO) y deja la app iniciando con Windows.
+- **Instalar o actualizar:** descarga [PCTempBar-Setup.exe](https://github.com/AmIEviil/pc-temp-bar/releases/latest/download/PCTempBar-Setup.exe) (Windows 10 u 11 de 64 bits). Trae todo lo necesario (.NET y el driver PawnIO) y deja la app iniciando con Windows.
+- **Aviso de Windows:** la app aún no está firmada. Si aparece, elige "Más información" > "Ejecutar de todas formas".
 - **Desinstalar:** Configuración > Aplicaciones > PC Temp Bar. PawnIO queda, porque otros programas pueden usarlo.
 - **Mover el widget:** arrástralo. Recuerda el lugar y el monitor. Se puede bloquear con clic derecho.
 - **Actualizaciones:** una vez al día consulta a GitHub y avisa. Se instalan con un clic, y la búsqueda se puede apagar.
