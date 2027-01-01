@@ -2,9 +2,17 @@ using System.ComponentModel;
 using System.Diagnostics;
 using System.Drawing;
 using System.IO;
+using System.Windows;
+using System.Windows.Automation;
+using System.Windows.Controls;
+using System.Windows.Controls.Primitives;
 using System.Windows.Forms;
+using System.Windows.Interop;
 using System.Windows.Threading;
 using Microsoft.Win32;
+using ContextMenu = System.Windows.Controls.ContextMenu;
+using MenuItem = System.Windows.Controls.MenuItem;
+using MessageBox = System.Windows.Forms.MessageBox;
 
 namespace PCTempBar;
 
@@ -12,7 +20,6 @@ static class App
 {
     static readonly Settings Cfg = Settings.Load();
     static readonly CancellationTokenSource Stop = new();
-    static readonly ContextMenuStrip Menu = new();
     static System.Windows.Application _app = null!;
     static FloatWindow? _float;
     static StripWindow? _strip;
@@ -39,11 +46,11 @@ static class App
         using var _ = mutex;
 
         _app = new() { ShutdownMode = System.Windows.ShutdownMode.OnExplicitShutdown };
-        using var icon = new NotifyIcon { Icon = MakeIcon(), Text = "PC Temp Bar", ContextMenuStrip = Menu, Visible = true };
+        using var icon = new NotifyIcon { Icon = MakeIcon(), Text = "PC Temp Bar", Visible = true };
+        icon.MouseUp += (_, e) => { if (e.Button == MouseButtons.Right) ShowMenu(); };
         _icon = icon;
         icon.BalloonTipClicked += (_, _) => OpenSettings(SettingsWindow.UpdatesPage);
         Updates.Changed += OnUpdates;
-        Menu.Opening += (_, e) => { BuildMenu(); e.Cancel = false; };
         SystemEvents.DisplaySettingsChanged += (_, _) => _app.Dispatcher.BeginInvoke(() => _float?.Place());
 
         var poll = new Thread(Poll) { IsBackground = true };
@@ -130,29 +137,52 @@ static class App
 
     public static void ShowMenu()
     {
-        Native.SetForegroundWindow(Menu.Handle); // sin esto el menú no se cierra al hacer clic afuera
-        Menu.Show(Cursor.Position);
+        // Ventana invisible bajo el cursor: le da al menú la escala de ese monitor.
+        var host = new Window
+        {
+            Width = 1, Height = 1, WindowStyle = WindowStyle.None, AllowsTransparency = true, Opacity = 0,
+            ResizeMode = ResizeMode.NoResize, ShowInTaskbar = false, ShowActivated = false, Topmost = true,
+        };
+        host.Show();
+        var handle = new WindowInteropHelper(host).Handle;
+        Native.Move(handle, Cursor.Position.X, Cursor.Position.Y);
+        Native.SetForegroundWindow(handle); // sin esto el menú no se cierra al hacer clic afuera
+        var menu = BuildMenu();
+        menu.PlacementTarget = host;
+        menu.Closed += (_, _) => host.Close();
+        menu.IsOpen = true;
     }
 
-    static void BuildMenu()
+    /// De WPF y no de Windows Forms: ese corta los checks al pasar entre monitores con distinta escala.
+    static ContextMenu BuildMenu()
     {
-        Menu.Items.Clear();
-        ToolStripMenuItem Item(string text, bool on, Action<Look> change) =>
-            new(text, null, (_, _) => { var l = Cfg.Copy(); change(l); Apply(l); }) { Checked = on };
+        var menu = new ContextMenu { Placement = PlacementMode.MousePoint };
+        menu.Resources.MergedDictionaries.Add(new()
+            { Source = new($"pack://application:,,,/PresentationFramework.Fluent;component/Themes/Fluent.{(TaskbarDark() ? "Dark" : "Light")}.xaml") });
+
+        static MenuItem Item(string text, bool? on, Action act) // null: no es una opción marcable
+        {
+            var item = new MenuItem { Header = text.Replace("_", "__"), IsCheckable = on != null, IsChecked = on == true }; // un solo _ subraya la letra siguiente
+            item.Click += (_, _) => act();
+            return item;
+        }
+        static void Change(Action<Look> change) { var l = Cfg.Copy(); change(l); Apply(l); }
 
         if (Updates.Available is { } update)
-            Menu.Items.Add($"Actualizar a la versión {update.Version}…", null, (_, _) => OpenSettings(SettingsWindow.UpdatesPage));
-        Menu.Items.Add("Configuración…", null, (_, _) => OpenSettings());
-        var profiles = new ToolStripMenuItem("Perfiles");
+            menu.Items.Add(Item($"Actualizar a la versión {update.Version}…", null, () => OpenSettings(SettingsWindow.UpdatesPage)));
+        menu.Items.Add(Item("Configuración…", null, () => OpenSettings()));
+        var profiles = new MenuItem { Header = new TextBlock { Text = "Perfiles", Margin = new(26, 0, 0, 0) } }; // el tema no le deja lugar al check
+        AutomationProperties.SetName(profiles, "Perfiles");
         foreach (var p in Cfg.Profiles.Prepend(new(Settings.DefaultName, new())))
-            profiles.DropDownItems.Add(Item(p.Name.Replace("&", "&&"), p.Look.Same(Cfg), l => l.Set(p.Look)));
-        Menu.Items.Add(profiles);
-        Menu.Items.Add(new ToolStripSeparator());
-        Menu.Items.Add(Item("Widget flotante", Cfg.Float, l => l.Float = !l.Float));
-        Menu.Items.Add(Item("Mostrar en la barra de tareas", Cfg.Strip, l => l.Strip = !l.Strip));
-        Menu.Items.Add(new ToolStripMenuItem("Bloquear posición del widget", null, (_, _) => SetLocked(!Cfg.Locked)) { Checked = Cfg.Locked });
-        Menu.Items.Add(new ToolStripSeparator());
-        Menu.Items.Add("Salir", null, (_, _) => _app.Shutdown());
+            profiles.Items.Add(Item(p.Name, p.Look.Same(Cfg), () => Apply(p.Look)));
+        menu.Items.Add(profiles);
+        menu.Items.Add(new Separator());
+        menu.Items.Add(Item("Widget flotante", Cfg.Float, () => Change(l => l.Float = !l.Float)));
+        menu.Items.Add(Item("Mostrar en la barra de tareas", Cfg.Strip, () => Change(l => l.Strip = !l.Strip)));
+        menu.Items.Add(Item("Bloquear posición del widget", Cfg.Locked, () => SetLocked(!Cfg.Locked)));
+        menu.Items.Add(new Separator());
+        menu.Items.Add(Item("Salir", null, () => _app.Shutdown()));
+        return menu;
     }
 
     public static void Apply(Look look)
