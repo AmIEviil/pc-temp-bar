@@ -147,8 +147,9 @@ class SettingsWindow : Window
 
     void AddGap(StackPanel p, Gap gap, Action<Gap> set)
     {
-        p.Children.Add(Slide("Entre valores", gap.Values, 0, Look.MaxGap, 1, " px", v => set(gap = gap with { Values = (int)v })));
-        p.Children.Add(Slide("Entre datos", gap.Items, 0, Look.MaxGap, 1, " px", v => set(gap = gap with { Items = (int)v })));
+        p.Children.Add(Slide("Nombre y valor", gap.Label ?? gap.Values, Look.MinValues, Look.MaxGap, 1, " px", v => set(gap = gap with { Label = (int)v })));
+        p.Children.Add(Slide("Temperatura y uso", gap.Values, Look.MinValues, Look.MaxGap, 1, " px", v => set(gap = gap with { Values = (int)v })));
+        p.Children.Add(Slide("Entre datos", gap.Items, Look.MinItems, Look.MaxGap, 1, " px", v => set(gap = gap with { Items = (int)v })));
     }
 
     UIElement DataPage()
@@ -302,7 +303,7 @@ class SettingsWindow : Window
     UIElement Slide(string text, double value, double min, double max, double step, string unit, Action<double> set)
     {
         var row = new DockPanel { Margin = new(0, 2, 0, 2) };
-        var label = new TextBlock { Text = text, Width = 120, VerticalAlignment = VerticalAlignment.Center };
+        var label = new TextBlock { Text = text, Width = 140, VerticalAlignment = VerticalAlignment.Center };
         var shown = new TextBlock { Text = $"{value:0}{unit}", Width = 52, TextAlignment = TextAlignment.Right, VerticalAlignment = VerticalAlignment.Center };
         var slider = new Slider
         {

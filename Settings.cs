@@ -3,13 +3,14 @@ using System.Text.Json;
 
 namespace PCTempBar;
 
-/// Espacio entre los valores de un dato, y entre un dato y el siguiente.
-record Gap(int Values, int Items);
+/// Espacio entre temperatura y uso, entre un dato y el siguiente, y entre el nombre y su primer valor (si falta, igual a Values).
+record Gap(int Values, int Items, int? Label = null);
 
 /// Lo que guarda un perfil. Los valores iniciales son el perfil predeterminado.
 class Look
 {
-    public const int MaxGap = 30;
+    // Negativo junta más de lo que mide el texto; entre datos el límite es menor para no encimar las filas.
+    public const int MinValues = -20, MinItems = -10, MaxGap = 30;
 
     public bool Strip { get; set; } = true;
     public bool Float { get; set; } = true;
@@ -17,9 +18,9 @@ class Look
     public bool Topmost { get; set; } = true;
     public double Scale { get; set; } = 1;
     public List<string> Show { get; set; } = ["cpu", "gpu", "ram"];
-    public Gap VerticalGap { get; set; } = new(4, 2);
-    public Gap HorizontalGap { get; set; } = new(9, 14);
-    public Gap StripGap { get; set; } = new(9, 14);
+    public Gap VerticalGap { get; set; } = new(4, 2, 4);
+    public Gap HorizontalGap { get; set; } = new(9, 14, 9);
+    public Gap StripGap { get; set; } = new(9, 14, 9);
 
     /// El espaciado de la forma que tiene ahora el widget flotante.
     [System.Text.Json.Serialization.JsonIgnore]
@@ -48,7 +49,8 @@ class Look
         Show = Metrics.All.Select(m => m.Id).Where((Show ?? []).Contains).ToList();
         if (Show.Count == 0) Show = def.Show;
         Scale = double.IsFinite(Scale) ? Math.Clamp(Scale, 0.5, 3) : 1;
-        static Gap Limit(Gap? g, Gap or) => g == null ? or : new(Math.Clamp(g.Values, 0, MaxGap), Math.Clamp(g.Items, 0, MaxGap));
+        static Gap Limit(Gap? g, Gap or) => g == null ? or : new(Math.Clamp(g.Values, MinValues, MaxGap), Math.Clamp(g.Items, MinItems, MaxGap),
+            Math.Clamp(g.Label ?? g.Values, MinValues, MaxGap));
         VerticalGap = Limit(VerticalGap, def.VerticalGap);
         HorizontalGap = Limit(HorizontalGap, def.HorizontalGap);
         StripGap = Limit(StripGap, def.StripGap);

@@ -235,9 +235,9 @@ static class App
             FloatWindow.Position(3000, 100, 120, 80, [main], main) == (2416, 1296), // monitor desconectado
             Metrics.Toggle(["cpu"], "cpu") is ["cpu"] && Metrics.Toggle(["ram"], "cpu") is ["cpu", "ram"],
             // Archivo de la 1.0: conserva lo elegido y completa lo nuevo.
-            Settings.Parse("""{"Strip":false,"Scale":0.85,"Show":["ram"],"X":5}""") is { Strip: false, Scale: 0.85, Show: ["ram"], X: 5, Profiles: [], VerticalGap: (4, 2) },
-            Settings.Parse("""{"StripGap":{"Values":-5,"Items":999},"VerticalGap":null,"Profiles":[null,{"Name":"a","Look":{"Show":null}},{"Name":"b"}]}""")
-                is { StripGap: (0, Look.MaxGap), VerticalGap: (4, 2), Profiles: [{ Name: "a", Look.Show.Count: 3 }] },
+            Settings.Parse("""{"Strip":false,"Scale":0.85,"Show":["ram"],"X":5}""") is { Strip: false, Scale: 0.85, Show: ["ram"], X: 5, Profiles: [], VerticalGap: (4, 2, 4) },
+            Settings.Parse("""{"StripGap":{"Values":-99,"Items":999},"HorizontalGap":{"Values":-5,"Items":-99},"VerticalGap":null,"Profiles":[null,{"Name":"a","Look":{"Show":null}},{"Name":"b"}]}""")
+                is { StripGap: (Look.MinValues, Look.MaxGap, Look.MinValues), HorizontalGap: (-5, Look.MinItems, -5), VerticalGap: (4, 2, 4), Profiles: [{ Name: "a", Look.Show.Count: 3 }] },
             ProfilesKeepPositionAndLimit(),
             UpdatesNeedInstallerAndHash(),
         ];

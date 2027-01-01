@@ -80,15 +80,15 @@ static class Cells
             var between = i == 0 ? 0 : gap.Items;
             void Put(int part, TextBlock t)
             {
-                t.Margin = new(part > 0 ? gap.Values : vertical ? 0 : between, vertical ? between : 0, 0, 0);
+                t.Margin = new(part == 0 ? vertical ? 0 : between : part == 1 || (!vertical && !c.HasTemp) ? gap.Label ?? gap.Values : gap.Values, vertical ? between : 0, 0, 0);
                 Grid.SetColumn(t, vertical ? part : 3 * i + part);
                 Grid.SetRow(t, vertical ? i : 0);
                 grid.Children.Add(t);
             }
             Put(0, Text(c.Label, 0, Paint(dark ? 0xB0B0B0 : 0x5A5A5A), left: true));
-            // Anchos fijos, justos para 100° y 100%: el widget no baila cuando cambian los dígitos.
-            if (c.HasTemp) Put(1, Text(c.Temp == null ? "--" : $"{c.Temp:0}°", 28, LevelBrush(c.TempLevel, dark, fg), bold: true));
-            if (c.Value != null) Put(2, Text(c.Value, 34, LevelBrush(c.ValueLevel, dark, fg)));
+            // Ancho fijo para dos dígitos: el widget no baila entre 1 y 99, y solo crece un poco al llegar a 100.
+            if (c.HasTemp) Put(1, Text(c.Temp == null ? "--" : $"{c.Temp:0}°", 21, LevelBrush(c.TempLevel, dark, fg), bold: true));
+            if (c.Value != null) Put(2, Text(c.Value, 26, LevelBrush(c.ValueLevel, dark, fg)));
         }
         return grid;
     }
